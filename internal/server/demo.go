@@ -8,15 +8,15 @@ import (
 	"strings"
 	"time"
 
-	"geokeep/internal/netx"
-	"geokeep/internal/site"
-	"geokeep/internal/store"
+	"nico/internal/netx"
+	"nico/internal/site"
+	"nico/internal/store"
 )
 
 // Demo creates a sample project. Every brand and site is invented and uses the
 // reserved .example domain. It makes no network request.
 func Demo(st *store.Store) (store.Project, error) {
-	p := store.Project{ID: store.NewID(), Created: time.Now(), Demo: true, Country: "US",
+	p := store.Project{ID: store.NewID(), Created: time.Now(), Demo: true, Country: "US", Industry: "software", Offer: "invoicing software",
 		Brand:       store.Brand{Name: "Tallybird", Domains: []string{"tallybird.example"}},
 		Competitors: []store.Brand{{Name: "Numerado", Domains: []string{"numerado.example"}}, {Name: "Payfold", Domains: []string{"payfold.example"}}, {Name: "Inkledger", Domains: []string{"inkledger.example"}}}}
 	qs := []struct {
@@ -53,8 +53,9 @@ func Demo(st *store.Store) (store.Project, error) {
 	eng := []struct {
 		id, model string
 		lift      float64
-	}{{"chatgpt", "sample", .02}, {"gemini", "sample", -.12}, {"perplexity", "sample", .1}}
+	}{{"chatgpt", "sample", .02}, {"gemini", "sample", -.12}, {"perplexity", "sample", .1}, {"claude", "sample", .05}, {"grok", "sample", -.05}}
 	for day := 27; day >= 0; day -= 3 {
+		run := store.NewID()
 		for _, e := range eng {
 			for i, q := range p.Prompts {
 				names := []string{}
@@ -87,7 +88,7 @@ func Demo(st *store.Store) (store.Project, error) {
 						cites = append(cites, store.Citation{URL: u})
 					}
 				}
-				as = append(as, store.Answer{ID: store.NewID(), PromptID: q.ID, Prompt: q.Text, Engine: e.id, Model: e.model, At: time.Now().AddDate(0, 0, -day), Text: b.String(), Citations: cites, Source: "sample"})
+				as = append(as, store.Answer{ID: store.NewID(), PromptID: q.ID, Prompt: q.Text, Engine: e.id, Model: e.model, At: time.Now().AddDate(0, 0, -day), Text: b.String(), Citations: cites, Source: "sample", Run: run})
 			}
 		}
 	}

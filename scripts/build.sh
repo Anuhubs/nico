@@ -8,7 +8,7 @@ rm -rf dist && mkdir dist
 # Collect the licences of the libraries inside the program.
 notices=dist/THIRD_PARTY_LICENSES.txt
 {
-  printf 'GeoKeep contains the software below.\n\n==== Go standard library ====\n\n'
+  printf 'Nico contains the software below.\n\n==== Go standard library ====\n\n'
   cat "$(go env GOROOT)/LICENSE"
   for os in windows darwin linux; do
     GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' .
@@ -19,13 +19,13 @@ notices=dist/THIRD_PARTY_LICENSES.txt
 } > "$notices"
 
 build() {
-  local os=$1 arch=$2 label=$3 exe=geokeep dir
-  [ "$os" = windows ] && exe=geokeep.exe
-  dir="dist/geokeep-$label"
+  local os=$1 arch=$2 label=$3 exe=nico dir
+  [ "$os" = windows ] && exe=nico.exe
+  dir="dist/nico-$label"
   mkdir "$dir"
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$dir/$exe" .
   cp LICENSE PRIVACY.md README.md "$notices" "$dir/"
-  (cd dist && zip -qr "geokeep-$label.zip" "geokeep-$label")
+  (cd dist && zip -qr "nico-$label.zip" "nico-$label")
   rm -r "$dir"
 }
 build windows amd64 windows

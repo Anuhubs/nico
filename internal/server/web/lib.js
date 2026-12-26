@@ -1,5 +1,5 @@
 "use strict";
-// Small helpers. Text is always inserted as text, never as HTML, because pages
+// Text is always inserted as text, never as HTML, because pages
 // and AI answers shown here come from strangers.
 const $ = (s, r = document) => r.querySelector(s);
 const SVG = "http://www.w3.org/2000/svg";
@@ -27,7 +27,7 @@ function s(tag, props, ...kids) {
   return put(el, kids);
 }
 async function api(method, path, body, raw) {
-  const r = await fetch("/api/" + path, { method, headers: { "X-GeoKeep": "1" }, body: raw || (body === undefined ? undefined : JSON.stringify(body)) });
+  const r = await fetch("/api/" + path, { method, headers: { "X-Nico": "1" }, body: raw || (body === undefined ? undefined : JSON.stringify(body)) });
   let v = null;
   try { v = await r.json(); } catch { /* not JSON */ }
   if (!r.ok) throw new Error((v && v.error) || "Request failed with status " + r.status);

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"geokeep/internal/site"
+	"nico/internal/site"
 )
 
 // Action is one item of the to-do list.
@@ -18,17 +18,6 @@ type Action struct {
 	Basis    string   `json:"basis"`
 	Where    []string `json:"where"`
 	points   float64
-}
-
-// todo words each failed check as something to do.
-var todo = map[string]string{
-	"robots": "Let AI search crawlers in", "index": "Allow pages to be indexed and quoted", "rendered": "Show page text without JavaScript", "https": "Serve every page over HTTPS",
-	"title": "Write clearer page titles", "desc": "Write meta descriptions", "h1": "Use one main heading per page", "headings": "Break pages up with subheadings",
-	"questions": "Use real questions as subheadings", "answerfirst": "Open each section with a direct answer", "scannable": "Add lists or tables", "paragraphs": "Shorten long paragraphs",
-	"stats": "Add specific numbers", "sources": "Link to your sources", "quotes": "Add quotations", "fresh": "Show and maintain page dates", "author": "Name the author",
-	"depth": "Expand or merge thin pages", "schema": "Add structured data", "canonical": "Add canonical addresses", "lang": "Declare the page language", "alt": "Describe your images",
-	"site_sitemap": "Publish a sitemap", "site_org": "Complete your Organization markup", "site_about": "Add about and contact pages", "site_titles": "Give each page its own title",
-	"site_broken": "Fix broken pages", "site_botwall": "Check that your firewall lets AI crawlers in",
 }
 
 // Plan ranks what to do next, from the newest audit and the collected answers.
@@ -75,7 +64,7 @@ func Plan(in Insight, au *site.Audit) []Action {
 			}
 		}
 		for _, a := range m {
-			act := Action{Area: "Website", Title: todo[a.c.ID], Fix: a.c.Fix, Basis: a.c.Basis, Where: a.urls}
+			act := Action{Area: "Website", Title: a.c.Todo, Fix: a.c.Fix, Basis: a.c.Basis, Where: a.urls}
 			if a.sites {
 				act.points, act.Why = a.lost, a.c.Detail
 			} else {
@@ -102,9 +91,9 @@ func Plan(in Insight, au *site.Audit) []Action {
 		}
 	}
 	if len(lost) > 0 {
-		out = append(out, Action{Area: "Content", Title: "Answer the questions competitors win", Basis: "heuristic",
-			Why:   fmt.Sprintf("On %d questions a competitor is named more often than you, most often %s.", len(lost), strings.Join(topKeys(rivals, 3), ", ")),
-			Fix:   "Publish or improve one page per question. Test the draft in the content checker before it goes live.",
+		out = append(out, Action{Area: "Content", Title: "Answer the prompts competitors win", Basis: "heuristic",
+			Why:   fmt.Sprintf("On %d prompts a competitor is named more often than you, most often %s.", len(lost), strings.Join(topKeys(rivals, 3), ", ")),
+			Fix:   "Publish or improve one page per prompt. Test the draft in the content checker before it goes live.",
 			Where: lost, points: 8})
 	}
 	var hosts []string

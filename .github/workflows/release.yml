@@ -14,6 +14,6 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./... && go test ./...
       - run: ./scripts/build.sh "$GITHUB_REF_NAME"
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "GeoKeep $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Nico $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

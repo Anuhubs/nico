@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
-	"geokeep/internal/engines"
-	"geokeep/internal/netx"
-	"geokeep/internal/site"
-	"geokeep/internal/store"
+	"nico/internal/engines"
+	"nico/internal/netx"
+	"nico/internal/site"
+	"nico/internal/store"
 )
 
 type Job struct {
@@ -118,16 +119,7 @@ type RunOptions struct {
 	Samples int      `json:"samples"`
 }
 
-func in(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// RunPrompts asks every selected engine every selected question. Each answer is
+// RunPrompts sends every selected prompt to every selected LLM as one test. Each answer is
 // saved as soon as it arrives, so stopping halfway keeps what was paid for.
 func RunPrompts(ctx context.Context, st *store.Store, r *engines.Runner, p store.Project, o RunOptions, report func(done, total int, err error)) error {
 	es, err := st.Engines()
@@ -142,7 +134,7 @@ func RunPrompts(ctx context.Context, st *store.Store, r *engines.Runner, p store
 	}
 	var use []store.Engine
 	for _, e := range es {
-		if e.Enabled && (len(o.Engines) == 0 || in(o.Engines, e.ID)) {
+		if (len(o.Engines) == 0 && engines.Ready(e) == nil) || slices.Contains(o.Engines, e.ID) {
 			if err := engines.Ready(e); err != nil {
 				return err
 			}
@@ -151,16 +143,17 @@ func RunPrompts(ctx context.Context, st *store.Store, r *engines.Runner, p store
 	}
 	var qs []store.Prompt
 	for _, q := range p.Prompts {
-		if len(o.Prompts) == 0 || in(o.Prompts, q.ID) {
+		if len(o.Prompts) == 0 || slices.Contains(o.Prompts, q.ID) {
 			qs = append(qs, q)
 		}
 	}
 	if len(use) == 0 {
-		return errors.New("no AI engine is switched on. Add one in Settings, or paste answers in by hand")
+		return errors.New("no LLM is connected. Connect one first, or paste answers in by hand")
 	}
 	if len(qs) == 0 {
-		return errors.New("add at least one question first")
+		return errors.New("add at least one prompt first")
 	}
+	run := store.NewID()
 	total := len(use) * len(qs) * o.Samples
 	report(0, total, nil)
 	var mu sync.Mutex
@@ -172,7 +165,7 @@ func RunPrompts(ctx context.Context, st *store.Store, r *engines.Runner, p store
 			workers = 1
 		}
 		ch := make(chan store.Prompt)
-		fails := 0 // consecutive failures for this engine
+		fails := 0 // consecutive failures for this LLM
 		for range workers {
 			wg.Add(1)
 			go func() {
@@ -188,7 +181,7 @@ func RunPrompts(ctx context.Context, st *store.Store, r *engines.Runner, p store
 						var res engines.Result
 						res, err = r.Ask(ctx, e, q.Text, p.Country)
 						if err == nil {
-							err = st.AddAnswers(p.ID, store.Answer{ID: store.NewID(), PromptID: q.ID, Prompt: q.Text, Engine: e.ID, Model: res.Model, At: time.Now(), Text: res.Text, Citations: res.Citations, Source: "api"})
+							err = st.AddAnswers(p.ID, store.Answer{ID: store.NewID(), PromptID: q.ID, Prompt: q.Text, Engine: e.ID, Model: res.Model, At: time.Now(), Text: res.Text, Citations: res.Citations, Source: "api", Run: run})
 						}
 						if err != nil {
 							err = fmt.Errorf("%s: %w", e.Label, err)
@@ -243,9 +236,9 @@ func (s *Server) startRun(p store.Project, o RunOptions) (Job, error) {
 		}
 		return RunPrompts(ctx, s.st, s.runner, p, o, func(done, total int, err error) {
 			set(func(j *Job) {
-				j.Done, j.Total, j.Note = done, total, "Asking questions"
+				j.Done, j.Total, j.Note = done, total, "Running prompts"
 				if err != nil {
-					if m := err.Error(); len(j.Errors) < 20 && !in(j.Errors, m) {
+					if m := err.Error(); len(j.Errors) < 20 && !slices.Contains(j.Errors, m) {
 						j.Errors = append(j.Errors, m)
 					}
 				} else if done > 0 {
@@ -290,7 +283,7 @@ func (s *Server) schedule(ctx context.Context) {
 	}
 }
 
-// Due reports whether a scheduled run should start. It needs engines to be
+// Due reports whether a scheduled run should start. It needs LLMs to be
 // chosen explicitly, so a schedule never spends money on a surprise provider.
 func Due(p store.Project, now time.Time) bool {
 	if len(p.Engines) == 0 || len(p.Prompts) == 0 {

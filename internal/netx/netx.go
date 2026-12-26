@@ -1,4 +1,4 @@
-// Package netx is the only place in GeoKeep that is allowed to open outbound
+// Package netx is the only place in Nico that is allowed to open outbound
 // network connections. Every request is written to a local ledger, so the
 // "nothing leaves your machine except what you asked for" promise can be
 // checked by the person running the program. TestSingleExit enforces this.
@@ -145,7 +145,7 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-var ErrPrivate = errors.New("refusing to fetch a private or local network address (start GeoKeep with -allow-private to audit intranet sites)")
+var ErrPrivate = errors.New("refusing to fetch a private or local network address (start Nico with -allow-private to audit intranet sites)")
 
 func isPrivate(a netip.Addr) bool {
 	a = a.Unmap()

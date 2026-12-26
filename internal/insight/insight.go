@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"geokeep/internal/store"
+	"nico/internal/store"
 )
 
 var mdURL = regexp.MustCompile(`\]\([^)]*\)`)
@@ -228,9 +228,48 @@ func rate(h, n int) Rate {
 	return r
 }
 
+// points grades one answer for one brand. Being named earns 50, coming first
+// among tracked brands up to 30, and having your site cited 20. Parts that
+// cannot be earned (no competitors tracked, no sources listed) are left out of
+// the maximum instead of counting against the brand.
+func points(rank int, cited, hasRivals, hasSources bool) (got, max float64) {
+	max = 50
+	if hasRivals {
+		max += 30
+	}
+	if hasSources {
+		max += 20
+	}
+	if rank > 0 {
+		got = 50
+		if hasRivals {
+			got += []float64{30, 20, 10, 5}[min(rank, 4)-1]
+		}
+	}
+	if cited {
+		got += 20
+	}
+	return got, max
+}
+
+// score averages answer grades into one figure from 0 to 100.
+type score struct {
+	sum float64
+	n   int
+}
+
+func (s *score) add(got, max float64) { s.sum += 100 * got / max; s.n++ }
+func (s score) value() float64 {
+	if s.n == 0 {
+		return 0
+	}
+	return s.sum / float64(s.n)
+}
+
 type BrandStat struct {
 	Name    string  `json:"name"`
 	You     bool    `json:"you"`
+	Score   float64 `json:"score"`
 	Visible Rate    `json:"visible"`
 	Share   float64 `json:"share"` // share of all tracked-brand mentions
 	AvgRank float64 `json:"avgRank"`
@@ -238,12 +277,29 @@ type BrandStat struct {
 }
 
 type EngineStat struct {
-	Engine  string `json:"engine"`
-	Visible Rate   `json:"visible"`
-	Cited   Rate   `json:"cited"`
+	Engine  string  `json:"engine"`
+	Score   float64 `json:"score"`
+	Visible Rate    `json:"visible"`
+	Cited   Rate    `json:"cited"`
+}
+
+// Cell is one prompt on one LLM.
+type Cell struct {
+	Score float64 `json:"score"`
+	Hits  int     `json:"hits"`
+	N     int     `json:"n"`
+}
+
+// Run is one prompt test.
+type Run struct {
+	ID      string    `json:"id"`
+	At      time.Time `json:"at"`
+	Answers int       `json:"answers"`
+	Score   float64   `json:"score"`
 }
 
 type PromptStat struct {
+	Score   float64         `json:"score"`
 	ID      string          `json:"id"`
 	Text    string          `json:"text"`
 	Tag     string          `json:"tag"`
@@ -251,7 +307,7 @@ type PromptStat struct {
 	Visible Rate            `json:"visible"`
 	Cited   Rate            `json:"cited"`
 	AvgRank float64         `json:"avgRank"`
-	Engines map[string]Rate `json:"engines"`
+	Engines map[string]Cell `json:"engines"`
 	Rivals  []string        `json:"rivals"` // competitors named more often than you
 }
 
@@ -272,6 +328,8 @@ type Point struct {
 }
 
 type Insight struct {
+	Score   float64        `json:"score"`
+	Runs    []Run          `json:"runs"`    // newest first, not filtered
 	Answers int            `json:"answers"` // unbranded answers behind the numbers
 	Branded int            `json:"branded"`
 	Visible Rate           `json:"visible"`
@@ -290,6 +348,7 @@ type Insight struct {
 type Filter struct {
 	Since  time.Time
 	Engine string
+	Run    string
 }
 
 func avg(sum, n int) float64 {
@@ -302,12 +361,18 @@ func avg(sum, n int) float64 {
 // Build computes everything. Questions that already name the brand are kept out
 // of the visibility figures, because naming it back proves nothing.
 func Build(p store.Project, answers []store.Answer, f Filter) Insight {
-	in := Insight{Tone: map[string]int{"positive": 0, "neutral": 0, "negative": 0}, Brands: []BrandStat{}, Engines: []EngineStat{}, Prompts: []PromptStat{}, Sources: []Source{}, Trend: []Point{}, Reads: []Read{}}
+	in := Insight{Tone: map[string]int{"positive": 0, "neutral": 0, "negative": 0}, Brands: []BrandStat{}, Engines: []EngineStat{}, Prompts: []PromptStat{}, Sources: []Source{}, Trend: []Point{}, Runs: []Run{}, Reads: []Read{}}
 	names := []string{p.Brand.Name}
 	for _, c := range p.Competitors {
 		names = append(names, c.Name)
 	}
-	type tally struct{ n, vis, cited, withCites, rankSum int }
+	type tally struct {
+		n, vis, cited, withCites, rankSum int
+		score                             score
+	}
+	runs := map[string]*Run{}
+	runScore := map[string]*score{}
+	hasRivals := len(p.Competitors) > 0
 	brand := make([]tally, len(names))
 	eng, prom := map[string]*tally{}, map[string]*tally{}
 	promEng := map[string]map[string]*tally{}
@@ -328,10 +393,20 @@ func Build(p store.Project, answers []store.Answer, f Filter) Insight {
 	mentions, withCites := 0, 0
 
 	for _, a := range answers {
-		if a.At.Before(f.Since) || (f.Engine != "" && a.Engine != f.Engine) {
+		r := analyse(p, a)
+		got, max := points(r.Rank, r.Cited, hasRivals, len(r.Hosts) > 0)
+		if a.Run != "" {
+			if runs[a.Run] == nil {
+				runs[a.Run], runScore[a.Run] = &Run{ID: a.Run, At: a.At}, &score{}
+			}
+			runs[a.Run].Answers++
+			if !r.Branded {
+				runScore[a.Run].add(got, max)
+			}
+		}
+		if a.At.Before(f.Since) || (f.Engine != "" && a.Engine != f.Engine) || (f.Run != "" && a.Run != f.Run) {
 			continue
 		}
-		r := analyse(p, a)
 		in.Reads = append(in.Reads, r)
 		if r.Tone != "" {
 			in.Tone[r.Tone]++
@@ -382,6 +457,7 @@ func Build(p store.Project, answers []store.Answer, f Filter) Insight {
 		}
 		for _, t := range group {
 			t.n++
+			t.score.add(got, max)
 			if len(r.Hosts) > 0 {
 				t.withCites++
 			}
@@ -413,7 +489,12 @@ func Build(p store.Project, answers []store.Answer, f Filter) Insight {
 			mentions++
 			days[dk].brand[b]++
 		}
+		rank := make([]int, len(names))
+		for pos, b := range r.idx {
+			rank[b] = pos + 1
+		}
 		for b := range names {
+			cited := false
 			own := p.Brand
 			if b > 0 {
 				own = p.Competitors[b-1]
@@ -421,34 +502,43 @@ func Build(p store.Project, answers []store.Answer, f Filter) Insight {
 			for _, h := range r.Hosts {
 				if owns(own, h) {
 					brand[b].cited++
+					cited = true
 					break
 				}
 			}
+			brand[b].score.add(points(rank[b], cited, hasRivals, len(r.Hosts) > 0))
 		}
 	}
 
 	for i, n := range names {
-		b := BrandStat{Name: n, You: i == 0, Visible: rate(brand[i].vis, in.Answers), Cited: rate(brand[i].cited, withCites), AvgRank: avg(brand[i].rankSum, brand[i].vis)}
+		b := BrandStat{Name: n, You: i == 0, Score: brand[i].score.value(), Visible: rate(brand[i].vis, in.Answers), Cited: rate(brand[i].cited, withCites), AvgRank: avg(brand[i].rankSum, brand[i].vis)}
 		if mentions > 0 {
 			b.Share = 100 * float64(brand[i].vis) / float64(mentions)
 		}
 		in.Brands = append(in.Brands, b)
 	}
 	you := in.Brands[0]
+	in.Score = you.Score
 	in.Visible, in.Cited, in.Share, in.AvgRank = you.Visible, you.Cited, you.Share, you.AvgRank
-	sort.SliceStable(in.Brands, func(i, j int) bool { return in.Brands[i].Visible.Hits > in.Brands[j].Visible.Hits })
+	sort.SliceStable(in.Brands, func(i, j int) bool { return in.Brands[i].Score > in.Brands[j].Score })
+	for id, r := range runs {
+		r.Score = runScore[id].value()
+		in.Runs = append(in.Runs, *r)
+	}
+	sort.Slice(in.Runs, func(i, j int) bool { return in.Runs[i].At.After(in.Runs[j].At) })
 	for k, t := range eng {
-		in.Engines = append(in.Engines, EngineStat{k, rate(t.vis, t.n), rate(t.cited, t.withCites)})
+		in.Engines = append(in.Engines, EngineStat{k, t.score.value(), rate(t.vis, t.n), rate(t.cited, t.withCites)})
 	}
 	sort.Slice(in.Engines, func(i, j int) bool { return in.Engines[i].Engine < in.Engines[j].Engine })
 
 	own := []store.Brand{withExact(p.Brand)}
 	for _, q := range p.Prompts {
-		ps := PromptStat{ID: q.ID, Text: q.Text, Tag: q.Tag, Branded: len(find(q.Text, own)) > 0, Engines: map[string]Rate{}, Rivals: []string{}}
+		ps := PromptStat{ID: q.ID, Text: q.Text, Tag: q.Tag, Branded: len(find(q.Text, own)) > 0, Engines: map[string]Cell{}, Rivals: []string{}}
 		if t := prom[q.ID]; t != nil {
+			ps.Score = t.score.value()
 			ps.Visible, ps.Cited, ps.AvgRank = rate(t.vis, t.n), rate(t.cited, t.withCites), avg(t.rankSum, t.vis)
 			for e, x := range promEng[q.ID] {
-				ps.Engines[e] = rate(x.vis, x.n)
+				ps.Engines[e] = Cell{x.score.value(), x.vis, x.n}
 			}
 			for b := 1; b < len(names); b++ {
 				if promRival[q.ID][b] > t.vis {

@@ -13,5 +13,5 @@ Please report a vulnerability through GitHub's *Security > Report a vulnerabilit
 ## Limits when shared
 
 - There is one password and no user accounts. Anyone with it can read, change and delete every project, and spend money on the connected AI services.
-- A colleague can point the Ollama or "Other" engine at an internal address. Share it only with people you trust.
+- A colleague can point the Ollama or "Other" connection at an internal address. Share it only with people you trust.
 - Traffic is not encrypted. Use an HTTPS proxy or VPN.

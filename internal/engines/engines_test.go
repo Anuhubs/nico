@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"geokeep/internal/netx"
-	"geokeep/internal/store"
+	"nico/internal/netx"
+	"nico/internal/store"
 )
 
 func TestAsk(t *testing.T) {
@@ -35,6 +35,10 @@ func TestAsk(t *testing.T) {
 				w.WriteHeader(503)
 				return
 			}
+			if last["model"] == "grok" {
+				io.WriteString(w, `{"output":[{"type":"message","content":[{"type":"output_text","text":"Try Acme."}]}],"citations":["https://a.example/"]}`)
+				return
+			}
 			io.WriteString(w, `{"model":"gpt-x","output":[{"type":"web_search_call"},{"type":"message","content":[{"type":"output_text","text":"Try Acme.","annotations":[{"type":"url_citation","url":"https://a.example/p?utm_source=openai","title":"A"},{"type":"url_citation","url":"https://a.example/p"}]}]}]}`)
 		case "/v1beta/models/g:generateContent":
 			io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"hidden","thought":true},{"text":"Try Acme."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://a.example/","title":"a.example"}}]}}]}`)
@@ -44,6 +48,9 @@ func TestAsk(t *testing.T) {
 			io.WriteString(w, `{"message":{"content":"<think>x</think>Try Acme."}}`)
 		case "/v1/messages":
 			claudeTurn++
+			if msgs, _ := last["messages"].([]any); len(msgs) != claudeTurn {
+				t.Errorf("Claude turn %d carried %d messages", claudeTurn, len(msgs))
+			}
 			if claudeTurn == 1 {
 				io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"c","stop_reason":"pause_turn","content":[{"type":"text","text":"Try "}],"usage":{"input_tokens":1,"output_tokens":1}}`)
 				return
@@ -55,11 +62,15 @@ func TestAsk(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := New(netx.OpenLedger(""))
-	r.Hosts = Hosts{srv.URL, srv.URL, srv.URL, srv.URL}
+	for k := range hosts {
+		old := hosts[k]
+		hosts[k] = srv.URL
+		t.Cleanup(func() { hosts[k] = old })
+	}
 	r.Wait = time.Millisecond
 	for _, e := range []store.Engine{
 		{Kind: "openai", Key: "k", Model: "gpt"}, {Kind: "gemini", Key: "k", Model: "g"}, {Kind: "perplexity", Key: "k", Model: "sonar"},
-		{Kind: "perplexity", Key: "k", Model: "a/b"}, {Kind: "anthropic", Key: "k", Model: "c"}, {Kind: "ollama", BaseURL: srv.URL, Model: "l"}, {Kind: "compatible", BaseURL: srv.URL, Model: "l"},
+		{Kind: "perplexity", Key: "k", Model: "a/b"}, {Kind: "anthropic", Key: "k", Model: "c"}, {Kind: "xai", Key: "k", Model: "grok"}, {Kind: "deepseek", Key: "k", Model: "d"}, {Kind: "mistral", Key: "k", Model: "m"}, {Kind: "ollama", BaseURL: srv.URL, Model: "l"}, {Kind: "compatible", BaseURL: srv.URL, Model: "l"},
 	} {
 		res, err := r.Ask(context.Background(), e, "Best tool?", "IN")
 		if err != nil {

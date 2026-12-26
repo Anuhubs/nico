@@ -34,10 +34,12 @@ type Project struct {
 	ID          string    `json:"id"`
 	Brand       Brand     `json:"brand"`
 	Competitors []Brand   `json:"competitors"`
-	Country     string    `json:"country"` // ISO 3166-1 alpha-2, optional
+	Country     string    `json:"country"`  // ISO 3166-1 alpha-2, optional
+	Industry    string    `json:"industry"` // key of the suggested prompt list
+	Offer       string    `json:"offer"`    // what the brand sells, used in suggestions
 	Prompts     []Prompt  `json:"prompts"`
 	Schedule    string    `json:"schedule"` // "", "daily", "weekly"
-	Engines     []string  `json:"engines"`  // engines used by scheduled runs
+	Engines     []string  `json:"engines"`  // LLMs used by scheduled runs
 	LastRun     time.Time `json:"lastRun"`
 	Created     time.Time `json:"created"`
 	Demo        bool      `json:"demo,omitempty"`
@@ -57,7 +59,8 @@ type Answer struct {
 	At        time.Time  `json:"at"`
 	Text      string     `json:"text"`
 	Citations []Citation `json:"citations"`
-	Source    string     `json:"source"` // "api" or "manual"
+	Source    string     `json:"source"`        // "api", "manual" or "sample"
+	Run       string     `json:"run,omitempty"` // prompt test this answer belongs to
 }
 
 type Engine struct {
@@ -67,7 +70,6 @@ type Engine struct {
 	Model   string `json:"model"`
 	Key     string `json:"key"`
 	BaseURL string `json:"baseUrl"`
-	Enabled bool   `json:"enabled"`
 }
 
 type Store struct {
@@ -160,6 +162,7 @@ func (p *Project) Clean() error {
 		}
 	}
 	p.Competitors = comps
+	p.Industry, p.Offer = strings.TrimSpace(p.Industry), strings.TrimSpace(p.Offer)
 	p.Country = strings.ToUpper(strings.TrimSpace(p.Country))
 	if p.Country != "" && !regexp.MustCompile(`^[A-Z]{2}$`).MatchString(p.Country) {
 		return errors.New("country must be a two-letter code such as US, IN or GB")
@@ -254,10 +257,8 @@ func (s *Store) project(id string) (Project, error) {
 	if err != nil {
 		return p, err
 	}
-	return p, readJSONInto(filepath.Join(d, "project.json"), &p)
+	return p, readJSON(filepath.Join(d, "project.json"), &p)
 }
-
-func readJSONInto(path string, p *Project) error { return readJSON(path, p) }
 
 func (s *Store) SaveProject(p Project) error {
 	s.mu.Lock()
@@ -462,7 +463,7 @@ func (s *Store) engines() ([]Engine, error) {
 // UpdateEngine changes one engine. A nil key keeps the stored key, except that
 // changing the address always drops it: otherwise anyone who can edit settings
 // could point the address at their own server and collect the key.
-func (s *Store) UpdateEngine(id string, model, baseURL string, key *string, enabled bool) error {
+func (s *Store) UpdateEngine(id string, model, baseURL string, key *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	es, err := s.engines()
@@ -486,13 +487,13 @@ func (s *Store) UpdateEngine(id string, model, baseURL string, key *string, enab
 		if key != nil {
 			e.Key = strings.TrimSpace(*key)
 		}
-		e.Model, e.Enabled = strings.TrimSpace(model), enabled
+		e.Model = strings.TrimSpace(model)
 		return writeJSON(filepath.Join(s.Dir, "engines.json"), es)
 	}
 	return ErrNotFound
 }
 
-// DefaultEngines lists supported engines. Model names go out of date, so the
+// DefaultEngines lists the supported LLMs. Model names go out of date, so the
 // settings page can load the current list from each provider.
 func DefaultEngines() []Engine {
 	return []Engine{
@@ -500,6 +501,9 @@ func DefaultEngines() []Engine {
 		{ID: "gemini", Label: "Gemini (Google)", Kind: "gemini", Model: "gemini-flash-latest"},
 		{ID: "perplexity", Label: "Perplexity", Kind: "perplexity", Model: "sonar"},
 		{ID: "claude", Label: "Claude (Anthropic)", Kind: "anthropic", Model: "claude-opus-5-6"},
+		{ID: "grok", Label: "Grok (xAI)", Kind: "xai", Model: "grok-4.7"},
+		{ID: "deepseek", Label: "DeepSeek", Kind: "deepseek", Model: "deepseek-v4-flash"},
+		{ID: "mistral", Label: "Mistral", Kind: "mistral", Model: "mistral-large-latest"},
 		{ID: "ollama", Label: "Ollama (on this computer)", Kind: "ollama", BaseURL: "http://127.0.0.1:11434"},
 		{ID: "custom", Label: "Other (OpenAI-compatible)", Kind: "compatible"},
 	}

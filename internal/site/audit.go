@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"geokeep/internal/netx"
+	"nico/internal/netx"
 )
 
-const userAgent = "Mozilla/5.0 (compatible; GeoKeep/1.0; self-hosted site audit)"
+const userAgent = "Mozilla/5.0 (compatible; Nico/1.0; self-hosted site audit)"
 const maxBody = 5 << 20
 
 type Page struct {
@@ -215,7 +215,7 @@ func Run(ctx context.Context, c *http.Client, o Options, progress Progress) (*Au
 		push(u)
 	}
 
-	mayFetch := func(u *url.URL) bool { return rb.Allowed("GeoKeep", u.RequestURI()) }
+	mayFetch := func(u *url.URL) bool { return rb.Allowed("Nico", u.RequestURI()) }
 	for len(queue) > 0 && len(pages) < o.MaxPages {
 		if err := ctx.Err(); err != nil {
 			return nil, err

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"geokeep/internal/netx"
+	"nico/internal/netx"
 )
 
 func TestRobots(t *testing.T) {
@@ -108,5 +108,13 @@ func TestCrawl(t *testing.T) {
 	}
 	if a.Bots[0].Token != "OAI-SearchBot" || a.Bots[0].Allowed || !a.Bots[0].Named {
 		t.Error("bot table")
+	}
+}
+
+func TestActionWording(t *testing.T) {
+	for id, d := range defs {
+		if d.todo == "" && id != "status" && id != "coverage" && id != "readable" && id != "site_llms" {
+			t.Errorf("%s has no action wording", id)
+		}
 	}
 }

@@ -33,12 +33,13 @@ type Check struct {
 	Status   Status `json:"status"`
 	Detail   string `json:"detail"`
 	Fix      string `json:"fix,omitempty"`
+	Todo     string `json:"todo,omitempty"` // the fix as a short heading
 }
 
 type def struct {
 	cat, title, basis string
 	weight            int
-	fix               string
+	fix, todo         string
 }
 
 const (
@@ -49,56 +50,45 @@ const (
 )
 
 var defs = map[string]def{
-	"status":       {catAccess, "Page loads", "documented", 10, "Fix the error or redirect the address to a working page."},
-	"robots":       {catAccess, "AI search crawlers are allowed", "documented", 10, "Remove the robots.txt rule that blocks these crawlers. The robots.txt builder can write a version that allows search but blocks training."},
-	"index":        {catAccess, "Page may be indexed and quoted", "documented", 9, "Remove noindex, nosnippet or max-snippet:0 from the robots meta tag or X-Robots-Tag header."},
-	"rendered":     {catAccess, "Text is present without JavaScript", "documented", 9, "Render the main text on the server. Many AI crawlers do not run JavaScript and see an empty page."},
-	"https":        {catAccess, "Served over HTTPS", "documented", 3, "Serve the page over HTTPS."},
-	"title":        {catStructure, "Clear title", "documented", 5, "Give the page its own title of roughly 15 to 70 characters that says what it answers."},
-	"desc":         {catStructure, "Meta description", "documented", 2, "Write a one or two sentence summary in the description tag."},
-	"h1":           {catStructure, "One main heading", "heuristic", 3, "Use exactly one H1 that states the topic."},
-	"headings":     {catStructure, "Subheadings divide the page", "heuristic", 5, "Add a subheading about every 300 words so each section can be lifted out on its own."},
-	"questions":    {catStructure, "Headings match real questions", "heuristic", 4, "Turn some subheadings into the questions people ask, such as \"How much does X cost?\"."},
-	"answerfirst":  {catStructure, "Sections open with a direct answer", "heuristic", 7, "Start each section with a plain answer of 15 to 80 words, then explain."},
-	"scannable":    {catStructure, "Lists or tables", "heuristic", 3, "Put steps in a list and comparisons in a table."},
-	"paragraphs":   {catStructure, "Short paragraphs", "heuristic", 3, "Split paragraphs longer than about 100 words."},
-	"stats":        {catEvidence, "Specific numbers", "research", 6, "Replace vague claims with real figures: percentages, prices, sizes, dates. Only use numbers you can back up."},
-	"sources":      {catEvidence, "Links to outside sources", "research", 6, "Cite and link the original source for facts you did not produce yourself."},
-	"quotes":       {catEvidence, "Quotations", "research", 4, "Quote a named expert, customer or study."},
-	"fresh":        {catEvidence, "Visible, recent date", "heuristic", 4, "Show a published or updated date and mark it up. Only change it when the content really changes."},
-	"author":       {catEvidence, "Named author", "heuristic", 3, "Name the author and link to a short biography."},
-	"depth":        {catEvidence, "Enough substance", "heuristic", 4, "Pages under about 150 words rarely contain a quotable answer. Expand the page or merge it with another."},
-	"schema":       {catIdentity, "Structured data", "documented", 5, "Add JSON-LD that describes the page. The schema builder can write it."},
-	"canonical":    {catIdentity, "Canonical address", "documented", 3, "Add a canonical link so the same content is not split over several addresses."},
-	"lang":         {catIdentity, "Language declared", "documented", 1, "Set the lang attribute on the html tag."},
-	"alt":          {catIdentity, "Images described", "documented", 2, "Add alt text to images that carry meaning, and alt=\"\" to decorative ones."},
-	"coverage":     {catStructure, "Covers the target question", "heuristic", 9, "Answer the question in its own words near the top, ideally right under a heading that repeats it."},
-	"readable":     {catStructure, "Easy to read", "research", 4, "Shorten sentences and use everyday words."},
-	"site_sitemap": {catAccess, "Sitemap", "documented", 5, "Publish a sitemap.xml and name it in robots.txt."},
-	"site_org":     {catIdentity, "Organization markup", "documented", 6, "Add Organization JSON-LD to the homepage, with sameAs links to your official profiles."},
-	"site_about":   {catIdentity, "About and contact pages", "heuristic", 3, "Link an about page and a contact page from the homepage so the company can be verified."},
-	"site_titles":  {catStructure, "Titles are unique", "documented", 4, "Give each page its own title."},
-	"site_broken":  {catAccess, "No broken pages found", "documented", 5, "Fix or redirect the broken addresses, then update links to them."},
-	"site_botwall": {catAccess, "Firewall lets AI crawlers in", "heuristic", 8, "Check the bot settings of your CDN or firewall. Allow verified AI search crawlers."},
-	"site_llms":    {catIdentity, "llms.txt", "heuristic", 0, "Optional. No major AI company has confirmed that it uses llms.txt. The builder can write one if you want it."},
-}
-
-// CheckIDs lists the checks an audit can report as a problem.
-func CheckIDs() []string {
-	var out []string
-	for id := range defs {
-		if id != "coverage" && id != "readable" && id != "site_llms" && id != "status" {
-			out = append(out, id)
-		}
-	}
-	return out
+	"status":       {catAccess, "Page loads", "documented", 10, "Fix the error or redirect the address to a working page.", ""},
+	"robots":       {catAccess, "AI search crawlers are allowed", "documented", 10, "Remove the robots.txt rule that blocks these crawlers. The robots.txt builder can write a version that allows search but blocks training.", "Let AI search crawlers in"},
+	"index":        {catAccess, "Page may be indexed and quoted", "documented", 9, "Remove noindex, nosnippet or max-snippet:0 from the robots meta tag or X-Robots-Tag header.", "Allow pages to be indexed and quoted"},
+	"rendered":     {catAccess, "Text is present without JavaScript", "documented", 9, "Render the main text on the server. Many AI crawlers do not run JavaScript and see an empty page.", "Show page text without JavaScript"},
+	"https":        {catAccess, "Served over HTTPS", "documented", 3, "Serve the page over HTTPS.", "Serve every page over HTTPS"},
+	"title":        {catStructure, "Clear title", "documented", 5, "Give the page its own title of roughly 15 to 70 characters that says what it answers.", "Write clearer page titles"},
+	"desc":         {catStructure, "Meta description", "documented", 2, "Write a one or two sentence summary in the description tag.", "Write meta descriptions"},
+	"h1":           {catStructure, "One main heading", "heuristic", 3, "Use exactly one H1 that states the topic.", "Use one main heading per page"},
+	"headings":     {catStructure, "Subheadings divide the page", "heuristic", 5, "Add a subheading about every 300 words so each section can be lifted out on its own.", "Break pages up with subheadings"},
+	"questions":    {catStructure, "Headings match real questions", "heuristic", 4, "Turn some subheadings into the questions people ask, such as \"How much does X cost?\".", "Use real questions as subheadings"},
+	"answerfirst":  {catStructure, "Sections open with a direct answer", "heuristic", 7, "Start each section with a plain answer of 15 to 80 words, then explain.", "Open each section with a direct answer"},
+	"scannable":    {catStructure, "Lists or tables", "heuristic", 3, "Put steps in a list and comparisons in a table.", "Add lists or tables"},
+	"paragraphs":   {catStructure, "Short paragraphs", "heuristic", 3, "Split paragraphs longer than about 100 words.", "Shorten long paragraphs"},
+	"stats":        {catEvidence, "Specific numbers", "research", 6, "Replace vague claims with real figures: percentages, prices, sizes, dates. Only use numbers you can back up.", "Add specific numbers"},
+	"sources":      {catEvidence, "Links to outside sources", "research", 6, "Cite and link the original source for facts you did not produce yourself.", "Link to your sources"},
+	"quotes":       {catEvidence, "Quotations", "research", 4, "Quote a named expert, customer or study.", "Add quotations"},
+	"fresh":        {catEvidence, "Visible, recent date", "heuristic", 4, "Show a published or updated date and mark it up. Only change it when the content really changes.", "Show and maintain page dates"},
+	"author":       {catEvidence, "Named author", "heuristic", 3, "Name the author and link to a short biography.", "Name the author"},
+	"depth":        {catEvidence, "Enough substance", "heuristic", 4, "Pages under about 150 words rarely contain a quotable answer. Expand the page or merge it with another.", "Expand or merge thin pages"},
+	"schema":       {catIdentity, "Structured data", "documented", 5, "Add JSON-LD that describes the page. The schema builder can write it.", "Add structured data"},
+	"canonical":    {catIdentity, "Canonical address", "documented", 3, "Add a canonical link so the same content is not split over several addresses.", "Add canonical addresses"},
+	"lang":         {catIdentity, "Language declared", "documented", 1, "Set the lang attribute on the html tag.", "Declare the page language"},
+	"alt":          {catIdentity, "Images described", "documented", 2, "Add alt text to images that carry meaning, and alt=\"\" to decorative ones.", "Describe your images"},
+	"coverage":     {catStructure, "Covers the target question", "heuristic", 9, "Answer the question in its own words near the top, ideally right under a heading that repeats it.", ""},
+	"readable":     {catStructure, "Easy to read", "research", 4, "Shorten sentences and use everyday words.", ""},
+	"site_sitemap": {catAccess, "Sitemap", "documented", 5, "Publish a sitemap.xml and name it in robots.txt.", "Publish a sitemap"},
+	"site_org":     {catIdentity, "Organization markup", "documented", 6, "Add Organization JSON-LD to the homepage, with sameAs links to your official profiles.", "Complete your Organization markup"},
+	"site_about":   {catIdentity, "About and contact pages", "heuristic", 3, "Link an about page and a contact page from the homepage so the company can be verified.", "Add about and contact pages"},
+	"site_titles":  {catStructure, "Titles are unique", "documented", 4, "Give each page its own title.", "Give each page its own title"},
+	"site_broken":  {catAccess, "No broken pages found", "documented", 5, "Fix or redirect the broken addresses, then update links to them.", "Fix broken pages"},
+	"site_botwall": {catAccess, "Firewall lets AI crawlers in", "heuristic", 8, "Check the bot settings of your CDN or firewall. Allow verified AI search crawlers.", "Check that your firewall lets AI crawlers in"},
+	"site_llms":    {catIdentity, "llms.txt", "heuristic", 0, "Optional. No major AI company has confirmed that it uses llms.txt. The builder can write one if you want it.", ""},
 }
 
 func mk(id string, s Status, detail string) Check {
 	d := defs[id]
 	c := Check{ID: id, Category: d.cat, Title: d.title, Basis: d.basis, Weight: d.weight, Status: s, Detail: detail}
 	if s == Warn || s == Fail {
-		c.Fix = d.fix
+		c.Fix, c.Todo = d.fix, d.todo
 	}
 	return c
 }

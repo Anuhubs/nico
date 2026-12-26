@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"geokeep/internal/site"
+	"nico/internal/site"
 )
 
 var combined = regexp.MustCompile(`\[(\d{2}/\w{3}/\d{4}):[^\]]*\] "(?:[A-Z]+) (\S+)[^"]*" (\d{3}) \S+(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?`)
@@ -206,7 +206,7 @@ func Analyse(r io.Reader) (*Report, error) {
 		return nil, errors.New("the file is empty")
 	}
 	if rep.Unread == rep.Lines {
-		return nil, errors.New("no line could be read. GeoKeep understands the Apache/nginx common and combined formats, and JSON lines")
+		return nil, errors.New("no line could be read. Nico understands the Apache/nginx common and combined formats, and JSON lines")
 	}
 	rep.Bots = []BotRow{}
 	for _, b := range bots {

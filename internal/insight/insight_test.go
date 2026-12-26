@@ -4,8 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"geokeep/internal/site"
-	"geokeep/internal/store"
+	"nico/internal/store"
 )
 
 func b(n string, al ...string) store.Brand { return store.Brand{Name: n, Aliases: al} }
@@ -59,6 +58,10 @@ func TestBuild(t *testing.T) {
 	if r := in.Prompts[0].Rivals; len(r) != 1 || r[0] != "Zed" {
 		t.Errorf("rivals %v", r)
 	}
+	// Graded 90 of 100 (named second, own site cited), 0 of 100 and 0 of 80.
+	if in.Score < 29.99 || in.Score > 30.01 {
+		t.Errorf("score %v, want 30", in.Score)
+	}
 	if in.Visible.Low >= in.Visible.Pct || in.Visible.High <= in.Visible.Pct {
 		t.Error("interval")
 	}
@@ -70,14 +73,24 @@ func TestHostGemini(t *testing.T) {
 	}
 }
 
-func TestPlanWording(t *testing.T) {
-	au := &site.Audit{Pages: []site.Page{{URL: "https://a.example/"}}}
-	for _, id := range site.CheckIDs() {
-		au.Pages[0].Checks = append(au.Pages[0].Checks, site.Check{ID: id, Status: site.Fail, Weight: 1})
+func TestRunsAndPoints(t *testing.T) {
+	if g, m := points(1, false, false, false); g != m {
+		t.Error("a sole brand named without sources must get full marks")
 	}
-	for _, a := range Plan(Insight{}, au) {
-		if a.Title == "" {
-			t.Errorf("a check has no action wording: %+v", a)
-		}
+	if g, _ := points(9, false, true, true); g != 55 {
+		t.Error("late position", g)
+	}
+	p := store.Project{Brand: b("Acme"), Prompts: []store.Prompt{{ID: "1", Text: "q"}}}
+	now := time.Now()
+	in := Build(p, []store.Answer{
+		{PromptID: "1", Engine: "x", Run: "old", At: now.Add(-time.Hour), Text: "none"},
+		{PromptID: "1", Engine: "x", Run: "new", At: now, Text: "Acme"},
+		{PromptID: "1", Engine: "y", Run: "new", At: now, Text: "none"},
+	}, Filter{Run: "new"})
+	if len(in.Runs) != 2 || in.Runs[0].ID != "new" || in.Runs[0].Score != 50 || in.Runs[1].Score != 0 {
+		t.Errorf("runs %+v", in.Runs)
+	}
+	if in.Score != 50 || in.Answers != 2 || in.Prompts[0].Engines["x"].Score != 100 || in.Prompts[0].Engines["y"].Score != 0 {
+		t.Errorf("filtered %+v", in)
 	}
 }

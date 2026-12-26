@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"geokeep/internal/netx"
-	"geokeep/internal/store"
+	"nico/internal/netx"
+	"nico/internal/store"
 )
 
 func setup(t *testing.T, cfg Config) (*Server, func(method, path, body string, hdr ...string) *httptest.ResponseRecorder) {
@@ -27,7 +27,7 @@ func setup(t *testing.T, cfg Config) (*Server, func(method, path, body string, h
 	return s, func(method, path, body string, hdr ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Host = "127.0.0.1:8733"
-		r.Header.Set("X-GeoKeep", "1")
+		r.Header.Set("X-Nico", "1")
 		for i := 0; i+1 < len(hdr); i += 2 {
 			if hdr[i] == "Host" {
 				r.Host = hdr[i+1]
@@ -46,7 +46,7 @@ func TestGuard(t *testing.T) {
 	if c := do("GET", "/api/state", "", "Host", "evil.example").Code; c != 403 {
 		t.Error("rebinding host accepted", c)
 	}
-	if c := do("POST", "/api/demo", "", "X-GeoKeep", "").Code; c != 403 {
+	if c := do("POST", "/api/demo", "", "X-Nico", "").Code; c != 403 {
 		t.Error("cross-site post accepted", c)
 	}
 	_, do = setup(t, Config{Password: "pw"})
@@ -60,20 +60,20 @@ func TestGuard(t *testing.T) {
 
 func TestKeysStayPut(t *testing.T) {
 	s, do := setup(t, Config{})
-	w := do("PUT", "/api/engines/custom", `{"model":"m","baseUrl":"https://a.example/v1","key":"sk-secret","enabled":true}`)
+	w := do("PUT", "/api/engines/custom", `{"model":"m","baseUrl":"https://a.example/v1","key":"sk-secret"}`)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "sk-secret") {
 		t.Fatal("key sent back to the browser", w.Code)
 	}
 	es, _ := s.st.Engines()
-	if es[5].Key != "sk-secret" {
+	if es[8].Key != "sk-secret" {
 		t.Fatal("key not saved")
 	}
-	do("PUT", "/api/engines/custom", `{"model":"m2","baseUrl":"https://a.example/v1","enabled":true}`)
-	if es, _ = s.st.Engines(); es[5].Key != "sk-secret" || es[5].Model != "m2" {
+	do("PUT", "/api/engines/custom", `{"model":"m2","baseUrl":"https://a.example/v1"}`)
+	if es, _ = s.st.Engines(); es[8].Key != "sk-secret" || es[8].Model != "m2" {
 		t.Error("editing the model lost the key")
 	}
-	do("PUT", "/api/engines/custom", `{"model":"m","baseUrl":"https://thief.example","enabled":true}`)
-	if es, _ = s.st.Engines(); es[5].Key != "" {
+	do("PUT", "/api/engines/custom", `{"model":"m","baseUrl":"https://thief.example"}`)
+	if es, _ = s.st.Engines(); es[8].Key != "" {
 		t.Error("key kept after the address changed")
 	}
 	if fi, err := os.Stat(filepath.Join(s.st.Dir, "engines.json")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
@@ -99,7 +99,7 @@ func TestDemoFlow(t *testing.T) {
 	if w := do("GET", base+"/insight", ""); json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Insight.Answers == 0 || len(v.Plan) == 0 || len(v.Audit.Pages) < 6 {
 		t.Fatalf("insight %+v", v)
 	}
-	for _, f := range []string{"report.html", "answers.csv", "sources.csv", "audit.csv", "plan.csv", "backup.json"} {
+	for _, f := range []string{"report.html", "answers.csv", "scores.csv", "sources.csv", "audit.csv", "plan.csv", "backup.json"} {
 		if w := do("GET", base+"/export/"+f, ""); w.Code != 200 || w.Body.Len() < 200 {
 			t.Error(f, w.Code)
 		}

@@ -14,16 +14,17 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"geokeep/internal/engines"
-	"geokeep/internal/insight"
-	"geokeep/internal/logs"
-	"geokeep/internal/netx"
-	"geokeep/internal/site"
-	"geokeep/internal/store"
+	"nico/internal/engines"
+	"nico/internal/insight"
+	"nico/internal/logs"
+	"nico/internal/netx"
+	"nico/internal/site"
+	"nico/internal/store"
 )
 
 //go:embed web
@@ -88,12 +89,11 @@ func (s *Server) Handler() http.Handler {
 		var b struct {
 			Model, BaseURL string
 			Key            *string
-			Enabled        bool
 		}
 		if err := read(r, &b); err != nil {
 			return nil, err
 		}
-		if err := s.st.UpdateEngine(r.PathValue("id"), b.Model, b.BaseURL, b.Key, b.Enabled); err != nil {
+		if err := s.st.UpdateEngine(r.PathValue("id"), b.Model, b.BaseURL, b.Key); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
@@ -179,7 +179,7 @@ func (s *Server) Handler() http.Handler {
 		out := []insight.Read{}
 		total := 0
 		for _, a := range in.Reads {
-			if (q.Get("prompt") != "" && a.PromptID != q.Get("prompt")) || (q.Get("host") != "" && !in1(a.Hosts, q.Get("host"))) ||
+			if (q.Get("prompt") != "" && a.PromptID != q.Get("prompt")) || (q.Get("host") != "" && !slices.Contains(a.Hosts, q.Get("host"))) ||
 				(q.Get("show") == "missing" && a.Mentioned) || (q.Get("show") == "named" && !a.Mentioned) {
 				continue
 			}
@@ -255,8 +255,6 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(mux)
 }
 
-func in1(l []string, s string) bool { return in(l, s) }
-
 // guard protects a server that has no login from other websites open in the
 // same browser: the Host check stops DNS rebinding, and the custom header stops
 // cross-site form posts.
@@ -271,8 +269,8 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		if s.cfg.Password != "" {
 			_, pw, _ := r.BasicAuth()
 			if subtle.ConstantTimeCompare([]byte(pw), []byte(s.cfg.Password)) != 1 {
-				h.Set("WWW-Authenticate", `Basic realm="GeoKeep", charset="UTF-8"`)
-				http.Error(w, "Password required. Any user name works.", 401)
+				h.Set("WWW-Authenticate", `Basic realm="Nico", charset="UTF-8"`)
+				http.Error(w, "Password required. Any user name works.", http.StatusUnauthorized)
 				return
 			}
 		} else {
@@ -282,12 +280,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			}
 			host = strings.Trim(host, "[]")
 			if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-				http.Error(w, "GeoKeep only answers on this computer. Open http://127.0.0.1 with the port shown at start.", 403)
+				http.Error(w, "Nico only answers on this computer. Open http://127.0.0.1 with the port shown at start.", http.StatusForbidden)
 				return
 			}
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("X-GeoKeep") != "1" {
-			http.Error(w, "missing X-GeoKeep header", 403)
+		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("X-Nico") != "1" {
+			http.Error(w, "missing X-Nico header", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -345,7 +343,7 @@ func (s *Server) load(r *http.Request) (p store.Project, in insight.Insight, au 
 	if err != nil {
 		return
 	}
-	f := insight.Filter{Engine: r.URL.Query().Get("engine")}
+	f := insight.Filter{Engine: r.URL.Query().Get("engine"), Run: r.URL.Query().Get("run")}
 	if d, _ := strconv.Atoi(r.URL.Query().Get("days")); d > 0 {
 		f.Since = time.Now().AddDate(0, 0, -d)
 	}
@@ -395,11 +393,11 @@ func (s *Server) addManual(_ http.ResponseWriter, r *http.Request) (any, error) 
 		}
 		return a, s.st.AddAnswers(p.ID, a)
 	}
-	return nil, badRequest{errors.New("choose which question this answers")}
+	return nil, badRequest{errors.New("choose which prompt this answers")}
 }
 
 type backup struct {
-	Format  int            `json:"geokeep"`
+	Format  int            `json:"nico"`
 	Project store.Project  `json:"project"`
 	Answers []store.Answer `json:"answers"`
 	Audits  []*site.Audit  `json:"audits"`
@@ -408,7 +406,7 @@ type backup struct {
 func (s *Server) importProject(w http.ResponseWriter, r *http.Request) (any, error) {
 	var b backup
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<30)).Decode(&b); err != nil || b.Format != 1 {
-		return nil, badRequest{errors.New("this is not a GeoKeep backup file")}
+		return nil, badRequest{errors.New("this is not a Nico backup file")}
 	}
 	p := b.Project
 	p.ID, p.Schedule = store.NewID(), "" // never overwrite, and never start spending by itself
@@ -476,9 +474,30 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return nil, report(w, p, in, au)
 	case "answers.csv":
-		rs := [][]string{{"Date", "Engine", "Model", "Question", "Brand named", "Position", "Own site cited", "Tone", "Brands named", "Sources", "Answer"}}
+		rs := [][]string{{"Date", "Engine", "Model", "Prompt", "Brand named", "Position", "Own site cited", "Tone", "Brands named", "Sources", "Answer"}}
 		for _, a := range in.Reads {
 			rs = append(rs, []string{a.At.Format("2006-01-02 15:04"), a.Engine, a.Model, a.Prompt, strconv.FormatBool(a.Mentioned), strconv.Itoa(a.Rank), strconv.FormatBool(a.Cited), a.Tone, strings.Join(a.Brands, "; "), strings.Join(a.Hosts, "; "), a.Text})
+		}
+		rows(rs)
+	case "scores.csv":
+		head := []string{"Prompt", "Topic", "Score"}
+		for _, e := range in.Engines {
+			head = append(head, e.Engine)
+		}
+		rs := [][]string{head}
+		for _, q := range in.Prompts {
+			if q.Visible.N == 0 {
+				continue
+			}
+			row := []string{q.Text, q.Tag, fmt.Sprintf("%.0f", q.Score)}
+			for _, e := range in.Engines {
+				v := ""
+				if c, ok := q.Engines[e.Engine]; ok {
+					v = fmt.Sprintf("%.0f", c.Score)
+				}
+				row = append(row, v)
+			}
+			rs = append(rs, row)
 		}
 		rows(rs)
 	case "sources.csv":

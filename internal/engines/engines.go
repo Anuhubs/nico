@@ -19,11 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
-
-	"geokeep/internal/netx"
-	"geokeep/internal/store"
+	"nico/internal/netx"
+	"nico/internal/store"
 )
 
 type Result struct {
@@ -32,30 +29,29 @@ type Result struct {
 	Citations []store.Citation
 }
 
-// Hosts can be replaced in tests.
-type Hosts struct{ OpenAI, Gemini, Perplexity, Anthropic string }
-
-var DefaultHosts = Hosts{"https://api.openai.com", "https://generativelanguage.googleapis.com", "https://api.perplexity.ai", "https://api.anthropic.com"}
+var hosts = map[string]string{
+	"openai": "https://api.openai.com", "gemini": "https://generativelanguage.googleapis.com", "perplexity": "https://api.perplexity.ai",
+	"anthropic": "https://api.anthropic.com", "xai": "https://api.x.ai", "deepseek": "https://api.deepseek.com", "mistral": "https://api.mistral.ai/v1",
+}
 
 type Runner struct {
 	Ledger *netx.Ledger
-	Hosts  Hosts
 	Wait   time.Duration // first retry delay
 }
 
-func New(l *netx.Ledger) *Runner { return &Runner{l, DefaultHosts, 2 * time.Second} }
+func New(l *netx.Ledger) *Runner { return &Runner{l, 2 * time.Second} }
 
 // Ready explains what is missing, or returns nil.
 func Ready(e store.Engine) error {
 	switch {
 	case e.Model == "":
-		return fmt.Errorf("%s: choose a model in Settings", e.Label)
+		return fmt.Errorf("%s: choose a model on the LLMs page", e.Label)
 	case e.Kind == "ollama" || e.Kind == "compatible":
 		if e.BaseURL == "" {
-			return fmt.Errorf("%s: enter its address in Settings", e.Label)
+			return fmt.Errorf("%s: enter its address on the LLMs page", e.Label)
 		}
 	case e.Key == "":
-		return fmt.Errorf("%s: add your API key in Settings", e.Label)
+		return fmt.Errorf("%s: add your API key on the LLMs page", e.Label)
 	}
 	return nil
 }
@@ -64,33 +60,34 @@ func (r *Runner) Ask(ctx context.Context, e store.Engine, question, country stri
 	if err := Ready(e); err != nil {
 		return Result{}, err
 	}
+	if h := hosts[e.Kind]; h != "" {
+		e.BaseURL = h
+	}
 	var res Result
 	var err error
 	switch e.Kind {
-	case "openai":
-		res, err = r.openai(ctx, e, question, country)
+	case "openai", "xai":
+		res, err = r.responses(ctx, e, question, m{"type": "approximate", "country": country})
 	case "anthropic":
 		res, err = r.anthropic(ctx, e, question, country)
 	case "gemini":
 		res, err = r.gemini(ctx, e, question)
 	case "perplexity":
 		if strings.Contains(e.Model, "/") {
-			res, err = r.pplxAgent(ctx, e, question, country)
+			res, err = r.responses(ctx, e, question, m{"country": country})
 		} else {
-			res, err = r.chat(ctx, e, r.Hosts.Perplexity, question, country)
+			res, err = r.chat(ctx, e, question, country)
 		}
 	case "ollama":
 		res, err = r.ollama(ctx, e, question)
-	case "compatible":
-		res, err = r.chat(ctx, e, e.BaseURL, question, "")
 	default:
-		err = fmt.Errorf("unknown engine kind %q", e.Kind)
+		res, err = r.chat(ctx, e, question, country)
 	}
 	if err != nil {
 		return res, scrub(err, e.Key)
 	}
 	if strings.TrimSpace(res.Text) == "" {
-		return res, errors.New("the engine returned an empty answer")
+		return res, errors.New("the LLM returned an empty answer")
 	}
 	if res.Model == "" {
 		res.Model = e.Model
@@ -199,9 +196,9 @@ func httpError(host string, code int, b []byte) error {
 	hint := ""
 	switch code {
 	case 401, 403:
-		hint = " (check the API key in Settings)"
+		hint = " (check the API key on the LLMs page)"
 	case 404:
-		hint = " (check the model name in Settings)"
+		hint = " (check the model name on the LLMs page)"
 	case 429:
 		hint = " (rate limit or no credit left)"
 	}
@@ -216,8 +213,6 @@ func bearer(k string) map[string]string {
 }
 
 type m = map[string]any
-
-func location(country string) m { return m{"type": "approximate", "country": country} }
 
 type responsesReply struct {
 	Model string `json:"model"`
@@ -236,11 +231,12 @@ type responsesReply struct {
 				Title string `json:"title"`
 			} `json:"annotations"`
 		} `json:"content"`
-		Results []struct {
-			URL   string `json:"url"`
-			Title string `json:"title"`
-		} `json:"results"`
+		Results []store.Citation `json:"results"` // Perplexity
+		Action  struct {
+			Sources []store.Citation `json:"sources"`
+		} `json:"action"`
 	} `json:"output"`
+	Citations []string `json:"citations"` // xAI
 }
 
 func (v responsesReply) result() (Result, error) {
@@ -258,9 +254,10 @@ func (v responsesReply) result() (Result, error) {
 				}
 			}
 		}
-		for _, x := range o.Results {
-			searched = append(searched, store.Citation{URL: x.URL, Title: x.Title})
-		}
+		searched = append(append(searched, o.Results...), o.Action.Sources...)
+	}
+	for _, u := range v.Citations {
+		searched = append(searched, store.Citation{URL: u})
 	}
 	if len(res.Citations) == 0 {
 		res.Citations = searched
@@ -268,34 +265,22 @@ func (v responsesReply) result() (Result, error) {
 	return res, nil
 }
 
-func (r *Runner) openai(ctx context.Context, e store.Engine, q, country string) (Result, error) {
+// responses covers the services that share OpenAI's Responses format.
+func (r *Runner) responses(ctx context.Context, e store.Engine, q string, location m) (Result, error) {
 	tool := m{"type": "web_search"}
-	if country != "" {
-		tool["user_location"] = location(country)
+	if location["country"] != "" && e.Kind != "xai" {
+		tool["user_location"] = location
 	}
 	var v responsesReply
-	// store:false asks OpenAI not to keep the response for later retrieval.
-	err := r.call(ctx, e, "POST", r.Hosts.OpenAI+"/v1/responses", bearer(e.Key), m{"model": e.Model, "input": q, "tools": []m{tool}, "store": false}, &v)
+	// store:false asks the provider not to keep the response for later retrieval.
+	err := r.call(ctx, e, "POST", e.BaseURL+"/v1/responses", bearer(e.Key), m{"model": e.Model, "input": q, "tools": []m{tool}, "store": false}, &v)
 	if err != nil {
 		return Result{}, err
 	}
 	return v.result()
 }
 
-func (r *Runner) pplxAgent(ctx context.Context, e store.Engine, q, country string) (Result, error) {
-	tool := m{"type": "web_search"}
-	if country != "" {
-		tool["user_location"] = m{"country": country}
-	}
-	var v responsesReply
-	err := r.call(ctx, e, "POST", r.Hosts.Perplexity+"/v1/responses", bearer(e.Key), m{"model": e.Model, "input": q, "tools": []m{tool}, "store": false}, &v)
-	if err != nil {
-		return Result{}, err
-	}
-	return v.result()
-}
-
-func (r *Runner) chat(ctx context.Context, e store.Engine, base, q, country string) (Result, error) {
+func (r *Runner) chat(ctx context.Context, e store.Engine, q, country string) (Result, error) {
 	in := m{"model": e.Model, "messages": []m{{"role": "user", "content": q}}}
 	if e.Kind == "perplexity" && country != "" {
 		in["web_search_options"] = m{"user_location": m{"country": country}}
@@ -316,7 +301,7 @@ func (r *Runner) chat(ctx context.Context, e store.Engine, base, q, country stri
 		Citations     []string         `json:"citations"`
 		SearchResults []store.Citation `json:"search_results"`
 	}
-	if err := r.call(ctx, e, "POST", base+"/chat/completions", bearer(e.Key), in, &v); err != nil {
+	if err := r.call(ctx, e, "POST", e.BaseURL+"/chat/completions", bearer(e.Key), in, &v); err != nil {
 		return Result{}, err
 	}
 	res := Result{Model: v.Model, Citations: v.SearchResults}
@@ -352,7 +337,7 @@ func (r *Runner) gemini(ctx context.Context, e store.Engine, q string) (Result, 
 			} `json:"groundingMetadata"`
 		} `json:"candidates"`
 	}
-	u := r.Hosts.Gemini + "/v1beta/models/" + url.PathEscape(strings.TrimPrefix(e.Model, "models/")) + ":generateContent"
+	u := e.BaseURL + "/v1beta/models/" + url.PathEscape(strings.TrimPrefix(e.Model, "models/")) + ":generateContent"
 	in := m{"contents": []m{{"role": "user", "parts": []m{{"text": q}}}}, "tools": []m{{"google_search": m{}}}}
 	if err := r.call(ctx, e, "POST", u, map[string]string{"x-goog-api-key": e.Key}, in, &v); err != nil {
 		return Result{}, err
@@ -387,55 +372,51 @@ func (r *Runner) ollama(ctx context.Context, e store.Engine, q string) (Result, 
 	return Result{Text: text, Model: v.Model}, err
 }
 
-func (r *Runner) claude(e store.Engine) anthropic.Client {
-	// WithoutEnvironmentDefaults: only the key typed into Settings is ever used.
-	return anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithBaseURL(r.Hosts.Anthropic),
-		option.WithAPIKey(e.Key), option.WithHTTPClient(r.client(e)))
+func anthropicHeaders(key string) map[string]string {
+	return map[string]string{"x-api-key": key, "anthropic-version": "2026-10-21"}
 }
 
 func (r *Runner) anthropic(ctx context.Context, e store.Engine, q, country string) (Result, error) {
-	client := r.claude(e)
 	// "direct" keeps search as a plain tool call, which also works on smaller models.
-	search := anthropic.WebSearchTool20260318Param{MaxUses: anthropic.Int(5), AllowedCallers: []string{"direct"}}
+	search := m{"type": "web_search_20260318", "name": "web_search", "max_uses": 5, "allowed_callers": []string{"direct"}}
 	if country != "" {
-		search.UserLocation = anthropic.UserLocationParam{Country: anthropic.String(country)}
+		search["user_location"] = m{"type": "approximate", "country": country}
 	}
-	params := anthropic.MessageNewParams{
-		Model: e.Model, MaxTokens: 16000,
-		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(q))},
-		Tools:    []anthropic.ToolUnionParam{{OfWebSearchTool20260318: &search}},
-	}
+	messages := []m{{"role": "user", "content": q}}
 	res := Result{}
-	for turn := 0; turn < 5; turn++ {
-		msg, err := client.Messages.New(ctx, params)
-		if err != nil {
-			var ae *anthropic.Error
-			if errors.As(err, &ae) {
-				return res, httpError("api.anthropic.com", ae.StatusCode, []byte(ae.RawJSON()))
-			}
+	for range 5 {
+		var v struct {
+			Model   string          `json:"model"`
+			Stop    string          `json:"stop_reason"`
+			Content json.RawMessage `json:"content"`
+		}
+		in := m{"model": e.Model, "max_tokens": 16000, "messages": messages, "tools": []m{search}}
+		if err := r.call(ctx, e, "POST", e.BaseURL+"/v1/messages", anthropicHeaders(e.Key), in, &v); err != nil {
 			return res, err
 		}
-		res.Model = string(msg.Model)
-		for _, b := range msg.Content {
-			if t, ok := b.AsAny().(anthropic.TextBlock); ok {
-				res.Text += t.Text
-				for _, c := range t.Citations {
-					if c.URL != "" {
-						res.Citations = append(res.Citations, store.Citation{URL: c.URL, Title: c.Title})
-					}
-				}
+		var blocks []struct {
+			Type      string           `json:"type"`
+			Text      string           `json:"text"`
+			Citations []store.Citation `json:"citations"`
+		}
+		if err := json.Unmarshal(v.Content, &blocks); err != nil {
+			return res, err
+		}
+		res.Model = v.Model
+		for _, b := range blocks {
+			if b.Type == "text" {
+				res.Text += b.Text
+				res.Citations = append(res.Citations, b.Citations...)
 			}
 		}
-		switch msg.StopReason {
-		case anthropic.StopReasonPauseTurn:
-			params.Messages = append(params.Messages, msg.ToParam())
-			continue
-		case anthropic.StopReasonRefusal:
-			// No fallback model on purpose: an answer from another model would
-			// be recorded under the wrong name.
-			return res, errors.New("the model declined to answer this question")
+		switch v.Stop {
+		case "pause_turn": // a long search: send the partial turn back to continue it
+			messages = append(messages, m{"role": "assistant", "content": v.Content})
+		case "refusal":
+			return res, errors.New("the model declined to answer this prompt")
+		default:
+			return res, nil
 		}
-		return res, nil
 	}
 	return res, errors.New("the search did not finish")
 }
@@ -443,7 +424,6 @@ func (r *Runner) anthropic(ctx context.Context, e store.Engine, q, country strin
 // Models lists the model names the user's key can use.
 func (r *Runner) Models(ctx context.Context, e store.Engine) ([]string, error) {
 	var ids []string
-	var err error
 	var v struct {
 		Data []struct {
 			ID string `json:"id"`
@@ -453,27 +433,24 @@ func (r *Runner) Models(ctx context.Context, e store.Engine) ([]string, error) {
 			Methods []string `json:"supportedGenerationMethods"`
 		} `json:"models"`
 	}
-	switch e.Kind {
-	case "openai":
-		err = r.call(ctx, e, "GET", r.Hosts.OpenAI+"/v1/models", bearer(e.Key), nil, &v)
-	case "perplexity":
-		if err = r.call(ctx, e, "GET", r.Hosts.Perplexity+"/v1/models", bearer(e.Key), nil, &v); err == nil {
-			ids = append(ids, "sonar", "sonar-pro")
-		}
-	case "gemini":
-		err = r.call(ctx, e, "GET", r.Hosts.Gemini+"/v1beta/models?pageSize=1000", map[string]string{"x-goog-api-key": e.Key}, nil, &v)
-	case "ollama":
-		err = r.call(ctx, e, "GET", e.BaseURL+"/api/tags", bearer(e.Key), nil, &v)
-	case "compatible":
-		err = r.call(ctx, e, "GET", e.BaseURL+"/models", bearer(e.Key), nil, &v)
-	case "anthropic":
-		c := r.claude(e)
-		it := c.Models.ListAutoPaging(ctx, anthropic.ModelListParams{})
-		for it.Next() {
-			ids = append(ids, it.Current().ID)
-		}
-		err = it.Err()
+	if h := hosts[e.Kind]; h != "" {
+		e.BaseURL = h
 	}
+	path, hdr := "/models", bearer(e.Key)
+	switch e.Kind {
+	case "openai", "xai", "perplexity":
+		path = "/v1/models"
+	case "anthropic":
+		path, hdr = "/v1/models?limit=1000", anthropicHeaders(e.Key)
+	case "gemini":
+		path, hdr = "/v1beta/models?pageSize=1000", map[string]string{"x-goog-api-key": e.Key}
+	case "ollama":
+		path = "/api/tags"
+	}
+	if e.Kind == "perplexity" {
+		ids = append(ids, "sonar", "sonar-pro")
+	}
+	err := r.call(ctx, e, "GET", e.BaseURL+path, hdr, nil, &v)
 	if err != nil {
 		return nil, scrub(err, e.Key)
 	}
