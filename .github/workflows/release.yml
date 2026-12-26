@@ -14,6 +14,9 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./... && go test ./...
       - run: ./scripts/build.sh "$GITHUB_REF_NAME"
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Nico $GITHUB_REF_NAME" --generate-notes
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Nico $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}

@@ -28,4 +28,4 @@ gofmt -l . && go vet ./... && go test ./...
 
 ## Make a release
 
-Push a tag such as `v1.0.0`. GitHub Actions runs the tests, builds every download and publishes them.
+Push a tag such as `v1.0.0`, or publish a release with a new tag on GitHub. GitHub Actions runs the tests, builds every download and publishes them.
