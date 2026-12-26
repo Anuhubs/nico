@@ -8,7 +8,7 @@ Free, open source software that shows how visible your brand is in AI answers, a
 
 ## Install
 
-1. Download the file for your computer from the **Releases** page and unzip it.
+1. Download the file for your computer and unzip it: [Windows](https://github.com/Anuhubs/nico/releases/latest/download/nico-windows.zip), [Mac with Apple chip](https://github.com/Anuhubs/nico/releases/latest/download/nico-mac-apple-silicon.zip), [Mac with Intel chip](https://github.com/Anuhubs/nico/releases/latest/download/nico-mac-intel.zip), [Linux](https://github.com/Anuhubs/nico/releases/latest/download/nico-linux.zip). ARM versions are on the [Releases page](https://github.com/Anuhubs/nico/releases/latest).
 2. Open it:
    - **Windows:** double-click `nico.exe`. If SmartScreen appears, choose *More info*, then *Run anyway*.
    - **Mac:** double-click `nico`. The first time, macOS will block it: go to *System Settings > Privacy & Security* and choose *Open Anyway*.
