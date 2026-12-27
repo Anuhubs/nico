@@ -1,6 +1,6 @@
 # Nico
 
-Free, open source software that shows how visible your brand is in AI answers, and what to fix. It covers the same ground as the AI visibility tools from Semrush and HubSpot, but runs on your own computer. No account, no tracking, no subscription.
+Free, open source software that shows how visible your brand is in AI answers, and what to fix. It covers the same ground as the AI visibility tools present, but runs on your own computer. No account, no tracking, no subscription.
 
 ![Prompt test with sample data](docs/prompt-test.png)
 
